@@ -1,0 +1,400 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RapierPhysics } from 'three/addons/physics/RapierPhysics.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+// // Heightfield parameters
+// const terrainWidthExtents = 100;
+// const terrainDepthExtents = 100;
+// const terrainWidth = 128;
+// const terrainDepth = 128;
+// const terrainHalfWidth = terrainWidth / 2;
+// const terrainHalfDepth = terrainDepth / 2;
+// const terrainMaxHeight = 0;
+// const terrainMinHeight = - 0.5;
+
+// Graphics variables
+let container, stats;
+let camera, scene, renderer;
+let terrainMesh;
+const timer = new THREE.Timer();
+timer.connect( document );
+
+// Physics variables
+let physics, characterController;
+let player, movement;
+const dynamicObjects = [];
+let heightData = null;
+
+// Movement input
+movement = { acceleration: 0, steering: 0 };
+let speed = 0
+let verticalVelocity = 0;
+const gravity = -10;
+
+const MAX_SPEED = 8;
+const MAX_REVERSE_SPEED = -3;
+const ACCELERATION = 5;
+const BRAKING = 8;
+const FRICTION = 2;
+const TURN_SPEED = 2.5;
+
+window.addEventListener('keydown', (event) => {
+
+    switch (event.key.toLowerCase()) {
+
+        case 'z':
+        case 'w':
+        case 'arrowup':
+            movement.acceleration = 1;
+            break;
+
+        case 's':
+        case 'arrowdown':
+            movement.acceleration = -1;
+            break;
+
+        case 'q':
+        case 'a':
+        case 'arrowleft':
+            movement.steering = 1;
+            break;
+
+        case 'd':
+        case 'arrowright':
+            movement.steering = -1;
+            break;
+    }
+
+});
+
+window.addEventListener('keyup', (event) => {
+
+    switch (event.key.toLowerCase()) {
+
+        case 'z':
+        case 'w':
+        case 'arrowup':
+        case 's':
+        case 'arrowdown':
+            movement.acceleration = 0;
+            break;
+
+        case 'q':
+        case 'a':
+        case 'arrowleft':
+        case 'd':
+        case 'arrowright':
+            movement.steering = 0;
+            break;
+    }
+
+});
+
+function addCharacterController() {
+
+    player = new THREE.Object3D();
+    scene.add(player);
+
+    const loader = new GLTFLoader();
+
+    loader.load("./car.glb", function (gltf) {
+
+        const model = gltf.scene;
+        model.position.set(0, 0, 0)
+
+        model.traverse((child) => {
+            if (child.isMesh) {
+                child.castShadow = true;
+                child.receiveShadow = true;
+            }
+        });
+
+        player.add(model);
+
+    });
+
+    loader.load("./landscape.glb", function (gltf) {
+
+        const model = gltf.scene;
+        model.position.set(0, 0, 0)
+
+        model.traverse((child) => {
+            if (child.isMesh) {
+                child.castShadow = true;
+                child.receiveShadow = true;
+            }
+        });
+
+        player.add(model);
+
+    });
+
+    // Character Controller
+    characterController = physics.world.createCharacterController(0.01);
+
+    characterController.setApplyImpulsesToDynamicBodies(true);
+    characterController.setCharacterMass(3);
+
+    // Collider
+    const colliderDesc = physics.RAPIER.ColliderDesc
+        .capsule(0.5, 0.3)
+        .setTranslation(0, 0, 0);
+
+    player.userData.collider = physics.world.createCollider(colliderDesc);
+
+    player.position.set(0, 1.1, 0);
+}
+
+function updatePlayer(delta) {
+
+    // GRAVITY
+    verticalVelocity += gravity * delta;
+
+    // HORIZONTAL MOVEMENT
+    const direction = new THREE.Vector3(0, 0, -1);
+    direction.applyQuaternion(player.quaternion);
+
+    // Combinaison des deux déplacements
+    const moveVector = new physics.RAPIER.Vector3(
+        direction.x * speed * delta,
+        verticalVelocity * delta,
+        direction.z * speed * delta
+    );
+
+    // Calcul des collisions
+    characterController.computeColliderMovement(
+        player.userData.collider,
+        moveVector
+    );
+
+    // Déplacement corrigé par les collisions
+    const translation = characterController.computedMovement();
+
+    const position = player.userData.collider.translation();
+
+    const newPosition = {
+        x: position.x + translation.x,
+        y: position.y + translation.y,
+        z: position.z + translation.z
+    };
+
+    // Mise à jour du collider
+    player.userData.collider.setTranslation(newPosition);
+
+    // Mise à jour du modèle 3D
+    player.position.set(
+        newPosition.x,
+        newPosition.y,
+        newPosition.z
+    );
+
+    // Détection du sol
+    if (characterController.computedGrounded()) {
+        verticalVelocity = 0;
+    }
+
+    console.log({
+    y: player.position.y,
+    grounded: characterController.computedGrounded(),
+    verticalVelocity: verticalVelocity
+});
+}
+
+init();
+
+// async function init() {
+
+//     // heightData = generateHeight( terrainWidth, terrainDepth, terrainMinHeight, terrainMaxHeight );
+//     // initGraphics();
+//     // await initPhysics();
+//     // Start animation loop only after physics is initialized
+//     renderer.setAnimationLoop( animate );
+
+// }
+
+function initGraphics() {
+
+    container = document.getElementById( 'container' );
+    renderer = new THREE.WebGLRenderer( { antialias: true } );
+    renderer.setPixelRatio( window.devicePixelRatio );
+    renderer.setSize( window.innerWidth, window.innerHeight );
+    // Remove setAnimationLoop from here since we'll start it after physics init
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    camera = new THREE.PerspectiveCamera( 60, window.innerWidth / window.innerHeight, 0.2, 2000 );
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color( 0xbfd1e5 );
+
+    // camera.position.y = heightData[ terrainHalfWidth + terrainHalfDepth * terrainWidth ] * ( terrainMaxHeight - terrainMinHeight ) + 5;
+    // camera.position.z = terrainDepthExtents / 2;
+    camera.lookAt( 0, 0, 0 );
+
+    const controls = new OrbitControls( camera, renderer.domElement );
+    controls.enableZoom = false;
+
+    // const geometry = new THREE.PlaneGeometry( terrainWidthExtents, terrainDepthExtents, terrainWidth - 1, terrainDepth - 1 );
+    // geometry.rotateX( - Math.PI / 2 );
+
+    // const vertices = geometry.attributes.position.array;
+
+    // for ( let i = 0, j = 0, l = vertices.length; i < l; i ++, j += 3 ) {
+
+    //     vertices[ j + 1 ] = heightData[ i ];
+
+    // }
+
+    // geometry.computeVertexNormals();
+
+    // const groundMaterial = new THREE.MeshPhongMaterial( { color: 0xC7C7C7 } );
+    // terrainMesh = new THREE.Mesh( geometry, groundMaterial );
+    // terrainMesh.receiveShadow = true;
+    // terrainMesh.castShadow = true;
+    // scene.add( terrainMesh );
+
+    // const textureLoader = new THREE.TextureLoader();
+    // textureLoader.load( 'textures/grid.png', function ( texture ) {
+
+    //     texture.wrapS = THREE.RepeatWrapping;
+    //     texture.wrapT = THREE.RepeatWrapping;
+    //     texture.repeat.set( terrainWidth - 1, terrainDepth - 1 );
+    //     groundMaterial.map = texture;
+    //     groundMaterial.needsUpdate = true;
+
+    // } );
+
+    const ambientLight = new THREE.AmbientLight( 0xbbbbbb );
+    scene.add( ambientLight );
+
+    const light = new THREE.DirectionalLight( 0xffffff, 3 );
+    light.position.set( 100, 100, 50 );
+    light.castShadow = true;
+    const dLight = 200;
+    const sLight = dLight * 0.25;
+    light.shadow.camera.left = - sLight;
+    light.shadow.camera.right = sLight;
+    light.shadow.camera.top = sLight;
+    light.shadow.camera.bottom = - sLight;
+    light.shadow.camera.near = dLight / 30;
+    light.shadow.camera.far = dLight;
+    light.shadow.mapSize.x = 1024 * 2;
+    light.shadow.mapSize.y = 1024 * 2;
+    scene.add( light );
+
+    window.addEventListener( 'resize', onWindowResize );
+
+}
+
+function onWindowResize() {
+
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize( window.innerWidth, window.innerHeight );
+
+}
+
+async function initPhysics() {
+
+    physics = await RapierPhysics();
+
+    // Create the terrain body using RapierPhysics module
+    // physics.addHeightfield( terrainMesh, terrainWidth - 1, terrainDepth - 1, heightData, { x: terrainWidthExtents, y: 1.0, z: terrainDepthExtents } );
+
+
+    addCharacterController();
+
+}
+
+// function generateHeight( width, depth, minHeight, maxHeight ) {
+
+//     const size = width * depth;
+//     const data = new Float32Array( size );
+//     const hRange = maxHeight - minHeight;
+//     const w2 = width / 2;
+//     const d2 = depth / 2;
+//     const phaseMult = 12;
+//     let p = 0;
+
+//     for ( let j = 0; j < depth; j ++ ) {
+
+//         for ( let i = 0; i < width; i ++ ) {
+
+//             const radius = Math.sqrt( Math.pow( ( i - w2 ) / w2, 2.0 ) + Math.pow( ( j - d2 ) / d2, 2.0 ) );
+//             const height = ( Math.sin( radius * phaseMult ) + 1 ) * 0.5 * hRange + minHeight;
+//             data[ p ] = height;
+//             p ++;
+
+//         }
+
+//     }
+
+//     return data;
+
+// }
+
+function animate() {
+
+    if (physics && characterController){
+            const deltaTime = 1 / 60;
+    
+            // acceleration & braking
+    
+            if (movement.acceleration > 0) {
+                speed += ACCELERATION * deltaTime;
+            } else if (movement.acceleration < 0) {
+                if (speed > 0.1) {
+                    speed -= BRAKING * deltaTime;
+                } else {
+                    speed -= ACCELERATION * deltaTime;
+                }
+            } else {
+                if (speed > 0) {
+                    speed = Math.max(0, speed - FRICTION * deltaTime);
+                } else if (speed < 0) {
+                    speed = Math.min(0, speed + FRICTION * deltaTime);
+                }
+            }
+    
+            speed = THREE.MathUtils.clamp(
+                speed,
+                MAX_REVERSE_SPEED,
+                MAX_SPEED
+            );
+    
+            const rotateFactor = THREE.MathUtils.clamp(
+                Math.abs(speed) / 2,
+                0, 
+                1
+            );
+    
+            player.rotation.y += movement.steering * TURN_SPEED * rotateFactor * deltaTime * Math.sign(speed);
+    
+    
+            updatePlayer(deltaTime);
+        }
+    
+        renderer.render(scene, camera);
+
+    timer.update();
+
+    render();
+
+}
+
+function render() {
+
+    const deltaTime = timer.getDelta();
+
+    renderer.render( scene, camera );
+    time += deltaTime;
+
+}
+
+
+window.addEventListener("resize", () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix(); //important 
+
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
