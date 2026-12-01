@@ -58,6 +58,7 @@ async function initPhysics() {
   physics.addScene(scene);
 
   addCharacterController();
+  addLandscape();
 }
 
 //floor
@@ -166,24 +167,16 @@ window.addEventListener("keyup", (event) => {
   }
 });
 
-for (let i = 0; i < 10; i++) addBody(Math.random() > 0.7);
-
-function random(min, max) {
-  return Math.random() * (max - min) + min;
-}
-
 function addCharacterController() {
   player = new THREE.Object3D();
   scene.add(player);
-
-  landscape = new THREE.Object3D();
-  scene.add(landscape);
 
   const loader = new GLTFLoader();
 
   loader.load("./car.glb", function (gltf) {
     const model = gltf.scene;
     model.scale.set(0.5, 0.5, 0.5);
+    model.position.set(0, -0.5, 0);
 
     model.traverse((child) => {
       if (child.isMesh) {
@@ -194,19 +187,6 @@ function addCharacterController() {
 
     player.add(model);
   });
-  loader.load("./landscape.glb", function (gltf) {
-    const model = gltf.scene;
-    model.scale.set(0.5, 0.5, 0.5);
-
-    model.traverse((child) => {
-      if (child.isMesh) {
-        child.castShadow = true;
-        child.receiveShadow = true;
-      }
-    });
-
-    landscape.add(model);
-  });
 
   // Character Controller
   characterController = physics.world.createCharacterController(0.01);
@@ -215,16 +195,15 @@ function addCharacterController() {
   characterController.setCharacterMass(3);
 
   // Collider
-  const colliderDesc = physics.RAPIER.ColliderDesc.capsule(
-    0.5,
-    0.3,
+  const colliderDesc = physics.RAPIER.ColliderDesc.cuboid(
+    1, // largeur / 2
+    1, // hauteur / 2
+    2, // longueur / 2
   ).setTranslation(0, 1.5, 0);
 
   player.userData.collider = physics.world.createCollider(colliderDesc);
-  landscape.userData.collider = physics.world.createCollider(colliderDesc);
 
-  player.position.set(0, 1.1, 0);
-  landscape.position.set(0, 1.1, 0);
+  player.position.set(0, 0, 0);
 }
 
 function updatePlayer(delta) {
@@ -277,25 +256,65 @@ function updatePlayer(delta) {
   });
 }
 
-function addBody(fixed = true) {
-  const geometry = fixed
-    ? new THREE.BoxGeometry(1, 1, 1)
-    : new THREE.SphereGeometry(0.25);
-  const material = new THREE.MeshStandardMaterial({
-    color: fixed ? 0xff0000 : 0x00ff00,
+function addLandscape() {
+  landscape = new THREE.Object3D();
+  scene.add(landscape);
+
+  const loader = new GLTFLoader();
+
+  loader.load("./landscape.glb", function (gltf) {
+    const model = gltf.scene;
+
+    model.scale.set(0.5, 0.5, 0.5);
+    model.rotateY(- Math.PI/2);
+
+    model.updateMatrixWorld(true);
+
+    model.traverse((child) => {
+      if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+
+        const geometry = child.geometry;
+
+        const vertices = geometry.attributes.position.array;
+
+        let indices;
+
+        if (geometry.index) {
+          indices = geometry.index.array;
+        } else {
+          indices = Array.from(
+            { length: geometry.attributes.position.count },
+            (_, i) => i,
+          );
+        }
+
+        const worldVertices = [];
+
+        const vertex = new THREE.Vector3();
+
+        for (let i = 0; i < vertices.length; i += 3) {
+          vertex.set(vertices[i], vertices[i + 1], vertices[i + 2]);
+
+          vertex.applyMatrix4(child.matrixWorld);
+
+          worldVertices.push(vertex.x, vertex.y, vertex.z);
+        }
+
+        // Création du collider trimesh
+        const colliderDesc = physics.RAPIER.ColliderDesc.trimesh(
+          new Float32Array(worldVertices),
+          new Uint32Array(indices),
+        );
+
+        // Collider statique
+        physics.world.createCollider(colliderDesc);
+      }
+    });
+
+    landscape.add(model);
   });
-
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.castShadow = true;
-
-  mesh.position.set(random(-10, 10), 0.5, random(-10, 10));
-
-  mesh.userData.physics = {
-    mass: fixed ? 0 : 0.5,
-    restitution: fixed ? 0 : 0.3,
-  };
-
-  scene.add(mesh);
 }
 
 renderer.setAnimationLoop((time) => {
