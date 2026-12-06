@@ -4,7 +4,12 @@ import { RapierPhysics } from "three/addons/physics/RapierPhysics.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 let physics, characterController;
-let player, landscape, movement;
+let player, landscape, movement, goal, follow;
+
+var dir = new THREE.Vector3;
+var a = new THREE.Vector3;
+var b = new THREE.Vector3;
+var coronaSafetyDistance = 0.3;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#7061a4");
@@ -248,12 +253,6 @@ function updatePlayer(delta) {
   if (characterController.computedGrounded()) {
     verticalVelocity = 0;
   }
-
-  console.log({
-    y: player.position.y,
-    grounded: characterController.computedGrounded(),
-    verticalVelocity: verticalVelocity,
-  });
 }
 
 function addLandscape() {
@@ -266,7 +265,7 @@ function addLandscape() {
     const model = gltf.scene;
 
     model.scale.set(0.5, 0.5, 0.5);
-    model.rotateY(- Math.PI/2);
+    model.rotateY(-Math.PI / 2);
 
     model.updateMatrixWorld(true);
 
@@ -317,6 +316,11 @@ function addLandscape() {
   });
 }
 
+goal = new THREE.Object3D();
+follow = new THREE.Object3D();
+goal.position.z = -coronaSafetyDistance;
+goal.add(camera);
+
 renderer.setAnimationLoop((time) => {
   if (physics && characterController) {
     const deltaTime = 1 / 60;
@@ -341,6 +345,12 @@ renderer.setAnimationLoop((time) => {
 
     speed = THREE.MathUtils.clamp(speed, MAX_REVERSE_SPEED, MAX_SPEED);
 
+    a.lerp(player.position, 0.4);
+    b.copy(goal.position);
+    dir.copy( a ).sub( b ).normalize();
+    const dis = a.distanceTo( b ) - coronaSafetyDistance;
+    goal.position.addScaledVector( dir, dis );
+
     const rotateFactor = THREE.MathUtils.clamp(Math.abs(speed) / 2, 0, 1);
 
     player.rotation.y +=
@@ -351,6 +361,7 @@ renderer.setAnimationLoop((time) => {
       Math.sign(speed);
 
     updatePlayer(deltaTime);
+    camera.lookAt( player.position );
   }
 
   controls.update();
